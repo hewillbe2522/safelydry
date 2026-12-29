@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Hong Kong Map & Route Planner</title>
+  <meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no" />
+  
+  <!-- Mapbox GL JS -->
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet" />
+  
+  <!-- Mapbox Directions Plugin (Search & Route Drawing) -->
+  <script src="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-directions/v4.3.1/mapbox-gl-directions.js"></script>
+  <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-directions/v4.3.1/mapbox-gl-directions.css" type="text/css" />
+
+  <style>
+    body { margin: 0; padding: 0; }
+    #map { position: absolute; top: 0; bottom: 0; width: 100%; }
+    .mapboxgl-ctrl-directions {
+      max-width: 90vw;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <script>
+    const t1 = 'pk.eyJ1IjoiaGV3aWxsYmUiLCJhIjoi';
+    const t2 = 'Y215ODJvcXVuMmZkdDJ5bDl0YXAzYWpkdyJ9.9Mrqa2BubNZAMorQHGrcLg';
+    mapboxgl.accessToken = t1 + t2;
+
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: 'mapbox://styles/mapbox/streets-v12',
+      center: [114.1694, 22.3193],
+      zoom: 11
+    });
+
+    const directions = new MapboxDirections({
+      accessToken: mapboxgl.accessToken,
+      unit: 'metric',
+      profile: 'mapbox/driving',
+      geocoder: {
+        countries: 'hk'
+      }
+    });
+    map.addControl(directions, 'top-left');
+
+    map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
+
+    map.addControl(
+      new mapboxgl.GeolocateControl({
+        positionOptions: { enableHighAccuracy: true },
+        trackUserLocation: true,
+        showUserHeading: true
+      }),
+      'bottom-right'
+    );
+  </script>
+</body>
+</html>

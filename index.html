@@ -27,57 +27,43 @@
   <div id="map"></div>
 
   <script>
-    const host = 'https://' + 'api.' + 'mapbox.com';
-    const version = '/mapbox-gl-js/v3.3.0/';
+    const unpkg = 'https://' + 'unpkg.com';
 
-    const cssLink = document.createElement('link');
-    cssLink.rel = 'stylesheet';
-    cssLink.href = host + version + 'mapbox-gl.css';
-    document.head.appendChild(cssLink);
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = unpkg + 'leaflet.css';
+    document.head.appendChild(css);
 
-    function startMap() {
-      const container = document.getElementById('map');
-      if (!container || container.clientHeight === 0) {
-        setTimeout(startMap, 150);
-        return;
-      }
-
+    const script = document.createElement('script');
+    script.src = unpkg + 'leaflet.js';
+    script.onload = function () {
       const t1 = 'pk.eyJ1IjoiaGV3aWxsYmUiLCJhIjoi';
       const t2 = 'Y215ODJvcXVuMmZkdDJ5bDl0YXAzYWpkdyJ9.9Mrqa2BubNZAMorQHGrcLg';
-      mapboxgl.accessToken = t1 + t2;
+      const token = t1 + t2;
 
-      const map = new mapboxgl.Map({
-        container: 'map',
-        style: 'mapbox://styles/mapbox/streets-v11',
-        center: [114.1694, 22.3193],
-        zoom: 11,
-        antialias: false,
-        preserveDrawingBuffer: true
+      // Note: Leaflet uses [Latitude, Longitude]
+      const map = L.map('map', {
+        center: [22.3193, 114.1694],
+        zoom: 12,
+        zoomControl: false
       });
 
-      map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
+      L.control.zoom({ position: 'bottomright' }).addTo(map);
 
-      map.addControl(
-        new mapboxgl.GeolocateControl({
-          positionOptions: { enableHighAccuracy: true },
-          trackUserLocation: true,
-          showUserHeading: true
-        }),
-        'bottom-right'
-      );
+      const tileHost = 'https://' + 'api.' + 'mapbox.com';
+      L.tileLayer(tileHost + '/styles/v1/mapbox/streets-v12/tiles/512/{z}/{x}/{y}@2x?access_token=' + token, {
+        tileSize: 512,
+        zoomOffset: -1,
+        maxZoom: 19,
+        attribution: '© Mapbox © OpenStreetMap'
+      }).addTo(map);
 
-      map.on('load', () => map.resize());
-      setTimeout(() => map.resize(), 400);
-      setTimeout(() => map.resize(), 1200);
-      window.addEventListener('resize', () => map.resize());
-    }
-
-    const jsScript = document.createElement('script');
-    jsScript.src = host + version + 'mapbox-gl.js';
-    jsScript.onload = function () {
-      setTimeout(startMap, 250);
+      // Force redraw inside Choicely's WebView container
+      setTimeout(() => map.invalidateSize(), 300);
+      setTimeout(() => map.invalidateSize(), 1000);
+      window.addEventListener('resize', () => map.invalidateSize());
     };
-    document.head.appendChild(jsScript);
+    document.head.appendChild(script);
   </script>
 </body>
 </html>

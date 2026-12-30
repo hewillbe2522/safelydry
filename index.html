@@ -12,6 +12,7 @@
       height: 100%;
       min-height: 350px;
       overflow: hidden;
+      background: #f4f4f4;
     }
     #map {
       position: fixed;
@@ -27,21 +28,20 @@
   <div id="map"></div>
 
   <script>
-    const unpkg = 'https://' + 'unpkg.com';
+    const cdn = 'https://' + 'unpkg.com' + '/leaflet@1.9.4/dist/';
 
     const css = document.createElement('link');
     css.rel = 'stylesheet';
-    css.href = unpkg + 'leaflet.css';
+    css.href = cdn + 'leaflet.css';
     document.head.appendChild(css);
 
     const script = document.createElement('script');
-    script.src = unpkg + 'leaflet.js';
+    script.src = cdn + 'leaflet.js';
     script.onload = function () {
       const t1 = 'pk.eyJ1IjoiaGV3aWxsYmUiLCJhIjoi';
       const t2 = 'Y215ODJvcXVuMmZkdDJ5bDl0YXAzYWpkdyJ9.9Mrqa2BubNZAMorQHGrcLg';
       const token = t1 + t2;
 
-      // Note: Leaflet uses [Latitude, Longitude]
       const map = L.map('map', {
         center: [22.3193, 114.1694],
         zoom: 12,
@@ -58,7 +58,6 @@
         attribution: '© Mapbox © OpenStreetMap'
       }).addTo(map);
 
-      // Force redraw inside Choicely's WebView container
       setTimeout(() => map.invalidateSize(), 300);
       setTimeout(() => map.invalidateSize(), 1000);
       window.addEventListener('resize', () => map.invalidateSize());

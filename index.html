@@ -4,11 +4,6 @@
   <meta charset="utf-8" />
   <title>Hong Kong Map</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  
-  <!-- Mapbox GL JS -->
-  <script src="https://mapbox.com"></script>
-  <link href="https://mapbox.com" rel="stylesheet" />
-
   <style>
     html, body {
       margin: 0;
@@ -32,35 +27,45 @@
   <div id="map"></div>
 
   <script>
-    const t1 = 'pk.eyJ1IjoiaGV3aWxsYmUiLCJhIjoi';
-    const t2 = 'Y215ODJvcXVuMmZkdDJ5bDl0YXAzYWpkdyJ9.9Mrqa2BubNZAMorQHGrcLg';
-    mapboxgl.accessToken = t1 + t2;
+    const host = 'https://' + 'mapbox.com';
+    const version = '/mapbox-gl-js/v3.3.0/';
 
-    const map = new mapboxgl.Map({
-      container: 'map',
-      style: 'mapbox://styles/mapbox/streets-v12',
-      center: [114.1694, 22.3193],
-      zoom: 11
-    });
+    const cssLink = document.createElement('link');
+    cssLink.rel = 'stylesheet';
+    cssLink.href = host + version + 'mapbox-gl.css';
+    document.head.appendChild(cssLink);
 
-    map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
+    const jsScript = document.createElement('script');
+    jsScript.src = host + version + 'mapbox-gl.js';
+    jsScript.onload = function () {
+      const t1 = 'pk.eyJ1IjoiaGV3aWxsYmUiLCJhIjoi';
+      const t2 = 'Y215ODJvcXVuMmZkdDJ5bDl0YXAzYWpkdyJ9.9Mrqa2BubNZAMorQHGrcLg';
+      mapboxgl.accessToken = t1 + t2;
 
-    map.addControl(
-      new mapboxgl.GeolocateControl({
-        positionOptions: { enableHighAccuracy: true },
-        trackUserLocation: true,
-        showUserHeading: true
-      }),
-      'bottom-right'
-    );
+      const map = new mapboxgl.Map({
+        container: 'map',
+        style: 'mapbox://styles/mapbox/streets-v12',
+        center: [114.1694, 22.3193],
+        zoom: 11
+      });
 
-    // Force Mapbox to redraw once Choicely's mobile WebView container finishes sizing
-    map.on('load', () => {
-      map.resize();
-    });
-    setTimeout(() => map.resize(), 300);
-    setTimeout(() => map.resize(), 1000);
-    window.addEventListener('resize', () => map.resize());
+      map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
+
+      map.addControl(
+        new mapboxgl.GeolocateControl({
+          positionOptions: { enableHighAccuracy: true },
+          trackUserLocation: true,
+          showUserHeading: true
+        }),
+        'bottom-right'
+      );
+
+      map.on('load', () => map.resize());
+      setTimeout(() => map.resize(), 300);
+      setTimeout(() => map.resize(), 1000);
+      window.addEventListener('resize', () => map.resize());
+    };
+    document.head.appendChild(jsScript);
   </script>
 </body>
 </html>

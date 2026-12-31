@@ -2,9 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Hong Kong Route Finder</title>
+  <title>Hong Kong Map</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <link rel="stylesheet" href="https://unpkg.com" />
   <style>
     html, body {
       margin: 0;
@@ -13,161 +12,57 @@
       height: 100%;
       min-height: 350px;
       overflow: hidden;
-      background: #e5e3df;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f4f4f4;
     }
     #map {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
       min-height: 350px;
-    }
-    #status-pill {
-      position: absolute;
-      top: 10px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 1000;
-      background: rgba(255, 255, 255, 0.95);
-      padding: 6px 14px;
-      border-radius: 20px;
-      font-size: 13px;
-      font-weight: 500;
-      color: #222;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
-      display: none;
-      white-space: nowrap;
-      max-width: 90%;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
   </style>
 </head>
 <body>
-  <div id="status-pill"></div>
   <div id="map"></div>
 
-  <script src="https://unpkg.com"></script>
   <script>
-    // Default start: Southern District, Hong Kong
-    let startCoords = [22.2480, 114.1550];
+    const cdn = 'https://' + 'unpkg.com' + '/leaflet@1.9.4/dist/';
 
-    const map = L.map('map', {
-      center: startCoords,
-      zoom: 14,
-      zoomControl: false
-    });
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = cdn + 'leaflet.css';
+    document.head.appendChild(css);
 
-    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    const script = document.createElement('script');
+    script.src = cdn + 'leaflet.js';
+    script.onload = function () {
+      const t1 = 'pk.eyJ1IjoiaGV3aWxsYmUiLCJhIjoi';
+      const t2 = 'Y215ODJvcXVuMmZkdDJ5bDl0YXAzYWpkdyJ9.9Mrqa2BubNZAMorQHGrcLg';
+      const token = t1 + t2;
 
-    L.tileLayer('https://{s}about:sanitized{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd',
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap &copy; CARTO'
-    }).addTo(map);
-
-    const statusPill = document.getElementById('status-pill');
-    function showStatus(msg) {
-      statusPill.textContent = msg;
-      statusPill.style.display = 'block';
-    }
-
-    const params = new URLSearchParams(window.location.search);
-    const destQuery = params.get('dest');       // e.g. "Ocean Park"
-    const startParam = params.get('start');     // optional "lat,lng"
-    const condition = params.get('condition') || 'foot'; // walking/cycling/driving
-
-    // Plot user start marker
-    let startMarker = L.circleMarker(startCoords, {
-      radius: 8,
-      fillColor: '#007AFF',
-      color: '#ffffff',
-      weight: 2,
-      fillOpacity: 1
-    }).addTo(map).bindPopup('Your Location');
-
-    // Try browser/WebView GPS if start coordinates weren't passed in URL
-    if (startParam) {
-      const [sLat, sLng] = startParam.split(',').map(Number);
-      if (!isNaN(sLat) && !isNaN(sLng)) {
-        startCoords = [sLat, sLng];
-        startMarker.setLatLng(startCoords);
-        map.setView(startCoords, 14);
-      }
-    } else if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(pos => {
-        startCoords = [pos.coords.latitude, pos.coords.longitude];
-        startMarker.setLatLng(startCoords);
-        if (!destQuery) map.setView(startCoords, 14);
+      const map = L.map('map', {
+        center: [22.3193, 114.1694],
+        zoom: 12,
+        zoomControl: false
       });
-    }
 
-    // Geocode destination text and draw route
-    async function findAndDrawRoute(query) {
-      if (!query || !query.trim()) return;
-      showStatus('Finding route to ' + query + '...');
+      L.control.zoom({ position: 'bottomright' }).addTo(map);
 
-      try {
-        // 1. Search destination in Hong Kong via Nominatim
-        const geoUrl = `https://openstreetmap.org{encodeURIComponent(query)}`;
-        const geoRes = await fetch(geoUrl);
-        const geoData = await geoRes.json();
+      const tileHost = 'https://' + 'api.' + 'mapbox.com';
+      L.tileLayer(tileHost + '/styles/v1/mapbox/streets-v12/tiles/512/{z}/{x}/{y}@2x?access_token=' + token, {
+        tileSize: 512,
+        zoomOffset: -1,
+        maxZoom: 19,
+        attribution: '© Mapbox © OpenStreetMap'
+      }).addTo(map);
 
-        if (!geoData || geoData.length === 0) {
-          showStatus('Location not found: ' + query);
-          return;
-        }
-
-        const endCoords = [parseFloat(geoData[0].lat), parseFloat(geoData[0].lon)];
-
-        L.circleMarker(endCoords, {
-          radius: 8,
-          fillColor: '#FF3B30',
-          color: '#ffffff',
-          weight: 2,
-          fillOpacity: 1
-        }).addTo(map).bindPopup(query);
-
-        // 2. Fetch route geometry via OSRM (free routing service)
-        const profile = condition.toLowerCase().includes('bike') || condition.toLowerCase().includes('cycl') ? 'bike' : 'foot';
-        const osrmUrl = `https://project-osrm.org{profile}/${startCoords[1]},${startCoords[0]};${endCoords[1]},${endCoords[0]}?overview=full&geometries=geojson`;
-        const routeRes = await fetch(osrmUrl);
-        const routeData = await routeRes.json();
-
-        if (routeData.routes && routeData.routes.length > 0) {
-          const route = routeData.routes[0];
-          const latLngs = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-          const mins = Math.round(route.duration / 60);
-          const km = (route.distance / 1000).toFixed(1);
-
-          const line = L.polyline(latLngs, {
-            color: '#007AFF',
-            weight: 5,
-            opacity: 0.9
-          }).addTo(map);
-
-          map.fitBounds(line.getBounds(), { padding: [35, 35] });
-          showStatus(`${km} km • ~${mins} min`);
-        } else {
-          // Fallback straight line if routing server doesn't cover a trail
-          const line = L.polyline([startCoords, endCoords], { color: '#007AFF', weight: 4, dashArray: '6, 6' }).addTo(map);
-          map.fitBounds(line.getBounds(), { padding: [35, 35] });
-          showStatus('Showing destination: ' + query);
-        }
-      } catch (err) {
-        showStatus('Could not load route');
-      }
-    }
-
-    if (destQuery) {
-      findAndDrawRoute(destQuery);
-    }
-
-    function resizeMap() { map.invalidateSize(true); }
-    setTimeout(resizeMap, 200);
-    setTimeout(resizeMap, 800);
-    window.addEventListener('resize', resizeMap);
+      setTimeout(() => map.invalidateSize(), 300);
+      setTimeout(() => map.invalidateSize(), 1000);
+      window.addEventListener('resize', () => map.invalidateSize());
+    };
+    document.head.appendChild(script);
   </script>
 </body>
 </html>

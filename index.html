@@ -31,20 +31,51 @@
       background: rgba(255, 255, 255, 0.96);
       padding: 8px 16px;
       border-radius: 20px;
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 600;
       color: #222;
       box-shadow: 0 4px 12px rgba(0,0,0,0.16);
       display: none;
       white-space: nowrap;
-      max-width: 90%;
+      max-width: 92%;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    #route-selector {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1000;
+      display: none;
+      gap: 8px;
+      max-width: 94%;
+      overflow-x: auto;
+      padding: 4px;
+    }
+    .route-pill {
+      background: rgba(255, 255, 255, 0.95);
+      border: 2px solid transparent;
+      border-radius: 16px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #333;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.15);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .route-pill.active {
+      background: #007AFF;
+      color: #fff;
+      border-color: #005ecb;
     }
   </style>
 </head>
 <body>
   <div id="route-info"></div>
+  <div id="route-selector"></div>
   <div id="map"></div>
 
   <script>
@@ -65,13 +96,31 @@
       const params = new URLSearchParams(window.location.search);
       const urlDest = (params.get('dest') || '').trim();
       const urlStart = (params.get('start') || '').trim();
-      const rawMode = (params.get('mode') || params.get('condition') || 'walking').toLowerCase();
-      const travelMode = rawMode.includes('driv') || rawMode.includes('car') ? 'driving' : 'walking';
+      const urlVia = (params.get('via') || params.get('waypoints') || '').trim();
+      const urlAvoid = (params.get('avoid') || '').trim();
+      const urlLabel = (params.get('label') || '').trim();
+      const urlReason = (params.get('reason') || '').trim();
+      const rawMode = (params.get('mode') || params.get('condition') || 'traffic').toLowerCase();
 
-      // Default start: Southern District, Hong Kong
-      let startCoords = [22.2480, 114.1550];
+      let routingProfile = 'mapbox/driving-traffic';
+      let modeLabel = 'drive';
+      if (rawMode.includes('walk')) {
+        routingProfile = 'mapbox/walking';
+        modeLabel = 'walk';
+      } else if (rawMode === 'driving' || rawMode === 'car') {
+        routingProfile = 'mapbox/driving';
+        modeLabel = 'drive';
+      }
+
+      // Default start: Kowloon, Hong Kong
+      let startCoords = [22.3193, 114.1694];
       let destMarker = null;
-      let routeLine = null;
+      let waypointMarkers = [];
+      let avoidMarkers = [];
+      let routeLayers = [];
+      let currentRoutes = [];
+      let currentDestinationLabel = '';
+      let isDetourComparison = false;
       let activeRequestId = 0;
 
       const map = L.map('map', {
@@ -87,7 +136,7 @@
         tileSize: 512,
         zoomOffset: -1,
         maxZoom: 19,
-        attribution: '© Mapbox © OpenStreetMap'
+        attribution: 'Â© Mapbox Â© OpenStreetMap'
       }).addTo(map);
 
       const startMarker = L.circleMarker(startCoords, {
@@ -96,23 +145,140 @@
         color: '#ffffff',
         weight: 2,
         fillOpacity: 1
-      }).addTo(map).bindPopup('Your Location');
+      }).addTo(map).bindPopup('Start');
 
       const routeInfo = document.getElementById('route-info');
+      const routeSelector = document.getElementById('route-selector');
 
-      function distSq(lat1, lng1, lat2, lng2) {
-        const dLat = lat1 - lat2;
-        const dLng = lng1 - lng2;
-        return dLat * dLat + dLng * dLng;
+      function parseLatLng(str) {
+        if (!str) return null;
+        const parts = str.split(',').map(s => parseFloat(s.trim()));
+        if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+          return [parts[0], parts[1]];
+        }
+        return null;
       }
 
-      // High-accuracy Hong Kong geocoder (Mapbox Search Box v1 primary + Nominatim fallback)
+      function parseCoordList(listStr) {
+        if (!listStr) return [];
+        return listStr.split(';')
+          .map(pair => parseLatLng(pair))
+          .filter(coords => coords !== null);
+      }
+
+      // Build Mapbox exclude parameter (up to 50 points; supported only in driving/driving-traffic)
+      function buildExcludeParam(avoidStr, profile) {
+        if (!avoidStr) return { excludeQuery: '', avoidCoords: [], hasExcludes: false };
+        const items = avoidStr.split(';').map(s => s.trim()).filter(Boolean);
+        const excludes = [];
+        const avoidCoords = [];
+        const supportsExcludes = profile !== 'mapbox/walking';
+
+        items.forEach(item => {
+          const coords = parseLatLng(item);
+          if (coords) {
+            avoidCoords.push(coords);
+            if (supportsExcludes && excludes.length < 50) {
+              excludes.push(`point(${coords[1]} ${coords[0]})`);
+            }
+          } else if (supportsExcludes && excludes.length < 50) {
+            const kw = item.toLowerCase();
+            if (kw.includes('toll')) excludes.push('toll');
+            else if (kw.includes('ferry')) excludes.push('ferry');
+            else if (kw.includes('highway') || kw.includes('motorway')) excludes.push('motorway');
+          }
+        });
+
+        const excludeQuery = excludes.length > 0 ? `&exclude=${encodeURIComponent(excludes.join(','))}` : '';
+        return { excludeQuery, avoidCoords, hasExcludes: excludes.length > 0 };
+      }
+
+      function clearAll() {
+        routeLayers.forEach(layer => map.removeLayer(layer));
+        routeLayers = [];
+        waypointMarkers.forEach(marker => map.removeLayer(marker));
+        waypointMarkers = [];
+        avoidMarkers.forEach(marker => map.removeLayer(marker));
+        avoidMarkers = [];
+        routeSelector.innerHTML = '';
+        routeSelector.style.display = 'none';
+      }
+
+      function selectRoute(selectedIndex) {
+        routeLayers.forEach(layer => map.removeLayer(layer));
+        routeLayers = [];
+
+        // Draw inactive routes underneath
+        currentRoutes.forEach((route, idx) => {
+          if (idx === selectedIndex) return;
+          const latLngs = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+          const altLine = L.polyline(latLngs, {
+            color: '#8E8E93',
+            weight: 5,
+            opacity: 0.75,
+            dashArray: isDetourComparison && idx === 1 ? '6, 6' : null
+          }).addTo(map);
+
+          altLine.on('click', () => selectRoute(idx));
+          routeLayers.push(altLine);
+        });
+
+        // Draw active route on top
+        const activeRoute = currentRoutes[selectedIndex];
+        const activeLatLngs = activeRoute.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+        const activeLine = L.polyline(activeLatLngs, {
+          color: selectedIndex === 1 && isDetourComparison ? '#FF3B30' : '#007AFF',
+          weight: 6,
+          opacity: 0.95
+        }).addTo(map);
+        routeLayers.push(activeLine);
+
+        // Update top banner
+        const mins = Math.round(activeRoute.duration / 60);
+        const km = (activeRoute.distance / 1000).toFixed(1);
+
+        if (isDetourComparison && currentRoutes.length === 2) {
+          const detourMins = Math.round(currentRoutes[0].duration / 60);
+          const origMins = Math.round(currentRoutes[1].duration / 60);
+          const prefix = urlReason ? `â ï¸ ${urlReason} â¢ ` : '';
+          const viewingTag = selectedIndex === 0 ? 'Viewing Detour' : 'Viewing Original';
+          routeInfo.textContent = `${prefix}${viewingTag} (${detourMins} min vs ${origMins} min)`;
+        } else {
+          const viaName = (activeRoute.legs && activeRoute.legs[0] && activeRoute.legs[0].summary)
+            ? ` via ${activeRoute.legs[0].summary}`
+            : '';
+          routeInfo.textContent = `${currentDestinationLabel}${viaName} â¢ ${km} km (~${mins} min ${modeLabel})`;
+        }
+
+        // Render bottom route switcher pills
+        if (currentRoutes.length > 1) {
+          routeSelector.style.display = 'flex';
+          routeSelector.innerHTML = '';
+
+          currentRoutes.forEach((route, idx) => {
+            const rMins = Math.round(route.duration / 60);
+            const rKm = (route.distance / 1000).toFixed(1);
+            const btn = document.createElement('button');
+            btn.className = 'route-pill' + (idx === selectedIndex ? ' active' : '');
+
+            if (isDetourComparison) {
+              btn.textContent = idx === 0
+                ? `Suggested Detour: ${rMins} min (${rKm} km)`
+                : `Original Route: ${rMins} min (${rKm} km)`;
+            } else {
+              btn.textContent = `${idx === 0 ? 'Recommended' : 'Option ' + (idx + 1)}: ${rMins} min (${rKm} km)`;
+            }
+
+            btn.onclick = () => selectRoute(idx);
+            routeSelector.appendChild(btn);
+          });
+        }
+      }
+
       async function geocodeHongKong(query) {
         const hkBbox = '113.83,22.15,114.41,22.56';
-
-        // 1. Primary: Mapbox Search Box API v1 (reliable in WebViews, indexes HK estates & POIs)
         try {
-          const sbUrl = `${apiHost}/search/searchbox/v1/forward?q=${encodeURIComponent(query)}&country=HK&bbox=${hkBbox}&proximity=${startCoords[1]},${startCoords[0]}&limit=5&access_token=${token}`;
+          const sbUrl = `${apiHost}/search/searchbox/v1/forward?q=${encodeURIComponent(query)}&country=HK&bbox=${hkBbox}&proximity=${startCoords[1]},${startCoords[0]}&limit=1&access_token=${token}`;
           const sbRes = await fetch(sbUrl);
           if (sbRes.ok) {
             const sbData = await sbRes.json();
@@ -121,88 +287,109 @@
               const [lng, lat] = top.geometry.coordinates;
               return {
                 coords: [lat, lng],
-                label: (top.properties && top.properties.name) || query
+                label: urlLabel || (top.properties && top.properties.name) || query
               };
             }
           }
         } catch (e) {}
-
-        // 2. Secondary: OpenStreetMap Nominatim for local estates/buildings
-        try {
-          const osmHost = 'https://' + 'nominatim.' + 'openstreetmap.org';
-          const osmUrl = `${osmHost}/search?format=json&countrycodes=hk&viewbox=113.83,22.56,114.41,22.15&bounded=1&limit=5&q=${encodeURIComponent(query)}`;
-          const osmRes = await fetch(osmUrl);
-          if (osmRes.ok) {
-            const osmData = await osmRes.json();
-            if (osmData && osmData.length > 0) {
-              let best = osmData[0];
-              let bestDist = distSq(startCoords[0], startCoords[1], parseFloat(best.lat), parseFloat(best.lon));
-              for (let i = 1; i < osmData.length; i++) {
-                const candidate = osmData[i];
-                const d = distSq(startCoords[0], startCoords[1], parseFloat(candidate.lat), parseFloat(candidate.lon));
-                if (d < bestDist && (candidate.importance || 0) >= (best.importance || 0) - 0.15) {
-                  best = candidate;
-                  bestDist = d;
-                }
-              }
-              return {
-                coords: [parseFloat(best.lat), parseFloat(best.lon)],
-                label: best.name || best.display_name.split(',')[0] || query
-              };
-            }
-          }
-        } catch (e) {}
-
-        // 3. Final fallback: Mapbox Geocoding v5
-        try {
-          const mbUrl = `${apiHost}/geocoding/v5/mapbox.places/${encodeURIComponent(query)}.json?country=hk&bbox=${hkBbox}&proximity=${startCoords[1]},${startCoords[0]}&limit=1&access_token=${token}`;
-          const mbRes = await fetch(mbUrl);
-          if (mbRes.ok) {
-            const mbData = await mbRes.json();
-            if (mbData.features && mbData.features.length > 0) {
-              const top = mbData.features[0];
-              return {
-                coords: [top.center[1], top.center[0]],
-                label: top.text || query
-              };
-            }
-          }
-        } catch (e) {}
-
         return null;
       }
 
-      async function findAndDrawRoute(query) {
-        if (!query) return;
+      async function findAndDrawRoute(destInput) {
+        if (!destInput) return;
         const reqId = ++activeRequestId;
 
-        routeInfo.textContent = 'Finding route to ' + query + '...';
+        routeInfo.textContent = 'Loading route...';
         routeInfo.style.display = 'block';
+        clearAll();
+        isDetourComparison = false;
 
         try {
-          const destination = await geocodeHongKong(query);
-          if (reqId !== activeRequestId) return; // Ignore outdated request
+          let endCoords = parseLatLng(destInput);
+          let destLabel = urlLabel || 'Destination';
 
-          if (!destination) {
-            routeInfo.textContent = 'Location not found: ' + query;
-            return;
+          if (!endCoords) {
+            const geocoded = await geocodeHongKong(destInput);
+            if (reqId !== activeRequestId) return;
+            if (!geocoded) {
+              routeInfo.textContent = 'Location not found: ' + destInput;
+              return;
+            }
+            endCoords = geocoded.coords;
+            destLabel = geocoded.label;
           }
 
-          const endCoords = destination.coords;
+          currentDestinationLabel = destLabel;
 
           if (destMarker) map.removeLayer(destMarker);
-          if (routeLine) map.removeLayer(routeLine);
-
           destMarker = L.circleMarker(endCoords, {
             radius: 8,
             fillColor: '#FF3B30',
             color: '#ffffff',
             weight: 2,
             fillOpacity: 1
-          }).addTo(map).bindPopup(destination.label).openPopup();
+          }).addTo(map).bindPopup(destLabel).openPopup();
 
-          // Fetch walking or driving route via Mapbox Directions API
-          const dirUrl = `${apiHost}/directions/v5/mapbox/${travelMode}/${startCoords[1]},${startCoords[0]};${endCoords[1]},${endCoords[0]}?geometries=geojson&overview=full&access_token=${token}`;
+          // Mapbox Directions supports max 25 coordinates total (start + max 23 via + end)
+          const waypoints = parseCoordList(urlVia).slice(0, 23);
+          const { excludeQuery, avoidCoords, hasExcludes } = buildExcludeParam(urlAvoid, routingProfile);
+
+          // Draw hazard markers for all avoided locations
+          avoidCoords.forEach((pt, i) => {
+            const avMarker = L.circleMarker(pt, {
+              radius: 7,
+              fillColor: '#FF3B30',
+              color: '#FFD60A',
+              weight: 2.5,
+              fillOpacity: 0.9
+            }).addTo(map).bindPopup(`Avoided Location ${i + 1}`);
+            avoidMarkers.push(avMarker);
+          });
+
+          // CASE A: Choicely supplied 'via' or active 'avoid' rules -> Compare Detour vs Original
+          if (waypoints.length > 0 || hasExcludes) {
+            waypoints.forEach((wp, i) => {
+              const wpMarker = L.circleMarker(wp, {
+                radius: 5,
+                fillColor: '#FF9500',
+                color: '#ffffff',
+                weight: 2,
+                fillOpacity: 1
+              }).addTo(map).bindPopup(`Detour Waypoint ${i + 1}`);
+              waypointMarkers.push(wpMarker);
+            });
+
+            const origChain = `${startCoords[1]},${startCoords[0]};${endCoords[1]},${endCoords[0]}`;
+            const altChain = [startCoords, ...waypoints, endCoords]
+              .map(([lat, lng]) => `${lng},${lat}`)
+              .join(';');
+
+            const [origRes, altRes] = await Promise.all([
+              fetch(`${apiHost}/directions/v5/${routingProfile}/${origChain}?geometries=geojson&overview=full&access_token=${token}`),
+              fetch(`${apiHost}/directions/v5/${routingProfile}/${altChain}?geometries=geojson&overview=full${excludeQuery}&access_token=${token}`)
+            ]);
+
+            if (reqId !== activeRequestId) return;
+
+            if (origRes.ok && altRes.ok) {
+              const origData = await origRes.json();
+              const altData = await altRes.json();
+
+              if (origData.routes && origData.routes[0] && altData.routes && altData.routes[0]) {
+                isDetourComparison = true;
+                currentRoutes = [altData.routes[0], origData.routes[0]];
+                selectRoute(0);
+
+                const group = L.featureGroup([...routeLayers, startMarker, destMarker, ...waypointMarkers, ...avoidMarkers]);
+                map.fitBounds(group.getBounds(), { padding: [55, 75] });
+                return;
+              }
+            }
+          }
+
+          // CASE B: Standard routing (no 'via' or 'avoid' rules, or fallback if an avoid point was unroutable)
+          const coordChain = `${startCoords[1]},${startCoords[0]};${endCoords[1]},${endCoords[0]}`;
+          const dirUrl = `${apiHost}/directions/v5/${routingProfile}/${coordChain}?alternatives=true&geometries=geojson&overview=full&access_token=${token}`;
           const dirRes = await fetch(dirUrl);
           if (reqId !== activeRequestId) return;
           if (!dirRes.ok) throw new Error('Directions failed');
@@ -210,30 +397,21 @@
           if (reqId !== activeRequestId) return;
 
           if (dirData.routes && dirData.routes.length > 0) {
-            const route = dirData.routes[0];
-            const latLngs = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-            const mins = Math.round(route.duration / 60);
-            const km = (route.distance / 1000).toFixed(1);
-            const modeLabel = travelMode === 'driving' ? 'drive' : 'walk';
+            currentRoutes = dirData.routes;
+            selectRoute(0);
 
-            routeLine = L.polyline(latLngs, {
-              color: '#007AFF',
-              weight: 5,
-              opacity: 0.9
-            }).addTo(map);
-
-            map.fitBounds(routeLine.getBounds(), { padding: [45, 45] });
-            routeInfo.textContent = `${destination.label} • ${km} km (~${mins} min ${modeLabel})`;
+            const group = L.featureGroup([...routeLayers, startMarker, destMarker, ...avoidMarkers]);
+            map.fitBounds(group.getBounds(), { padding: [55, 75] });
           } else {
-            routeLine = L.polyline([startCoords, endCoords], {
+            const fallbackLine = L.polyline([startCoords, endCoords], {
               color: '#007AFF',
               weight: 4,
               dashArray: '6, 6',
               opacity: 0.8
             }).addTo(map);
-
-            map.fitBounds(routeLine.getBounds(), { padding: [45, 45] });
-            routeInfo.textContent = 'Showing: ' + destination.label;
+            routeLayers.push(fallbackLine);
+            map.fitBounds(fallbackLine.getBounds(), { padding: [55, 75] });
+            routeInfo.textContent = 'Showing: ' + destLabel;
           }
         } catch (err) {
           if (reqId === activeRequestId) {
@@ -242,13 +420,11 @@
         }
       }
 
-      if (urlStart) {
-        const [sLat, sLng] = urlStart.split(',').map(Number);
-        if (!isNaN(sLat) && !isNaN(sLng)) {
-          startCoords = [sLat, sLng];
-          startMarker.setLatLng(startCoords);
-          map.setView(startCoords, 14);
-        }
+      const parsedStart = parseLatLng(urlStart);
+      if (parsedStart) {
+        startCoords = parsedStart;
+        startMarker.setLatLng(startCoords);
+        map.setView(startCoords, 14);
         if (urlDest) findAndDrawRoute(urlDest);
       } else {
         if (urlDest) findAndDrawRoute(urlDest);
